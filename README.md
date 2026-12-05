@@ -1,112 +1,92 @@
 # workflows
 
-Reusable Cursor workflows and custom commands for development automation.
+Reusable Cursor workflows and custom commands.
 
 ## What is this?
 
-This repository contains reusable [Cursor](https://cursor.sh) custom slash commands and workflows that can be copied into other projects or used globally across all your Cursor projects.
+This repository holds reusable [Cursor](https://cursor.com) custom slash commands. Copy a command into another repo, or install it globally if your Cursor version supports that.
 
-Cursor custom commands are defined in `.cursor/commands/*.md` files. Each file becomes a slash command (e.g., `/triage-review`) that you can invoke in Cursor Agent to run a specific automated workflow.
+Cursor reads custom commands from `.cursor/commands/*.md`. The file body is the prompt Cursor Agent runs when you type the command (for example `/triage-review`).
 
-## Available Commands
+## Available commands
 
-### `/triage-review` - Triage Sourcery AI Reviews
+### `/triage-review`
 
-Automates the process of reviewing and triaging [Sourcery AI](https://sourcery.ai) bot comments on GitHub pull requests in Go projects.
+Triage [Sourcery AI](https://sourcery.ai) review comments on the GitHub pull request for the current branch. It works in any repo and is tuned for TypeScript.
 
 #### What it does
 
-When you run `/triage-review` on a PR branch, Cursor Agent will:
-
-1. Find the GitHub PR for your current branch
-2. Fetch all review comments from the Sourcery AI bot
-3. Read the actual code at each comment location
-4. Judge each comment as:
-   - **Fix now**: Valid issues (bugs, security, resource leaks, API breakage, concurrency problems)
-   - **Optional**: Minor improvements that aren't critical
-   - **Ignore**: Style nitpicks, redundant suggestions, or incorrect advice
-5. Apply Go-specific judgment (skeptical of style nits that gofmt/go vet/golangci-lint handle, serious about error handling, nil safety, goroutine leaks, and exported API changes)
-6. Present a grouped summary with file:line references and recommended actions
-7. Wait for your confirmation before making any code changes
-8. Apply only the changes you approve, then run `go build`, `go vet`, and `go test`
+1. Finds the pull request for the current branch (`gh pr view`).
+2. Fetches Sourcery's PR-level review and inline comments. An optional argument can include other reviewers (`/triage-review @username`).
+3. Opens the code at each comment and judges it as:
+   - **Fix now**: correctness, error handling, null/undefined, async or concurrency, security, resource leaks, or public API and serialization changes.
+   - **Optional**: a reasonable improvement that is not required.
+   - **Ignore**: a style nit the project's formatter or linter already enforces (Prettier, ESLint, Biome, and similar), a suggestion that fights existing conventions, or advice that is wrong.
+4. In TypeScript, rejects suggestions that weaken types with `any` or non-null assertions without a reason, and flags changes to exported types.
+5. Prints a compact list with `file:line` and a suggested change. It does not edit code until you confirm which items to apply.
+6. After you confirm, applies only those items, then runs the checks this repo already defines (typecheck, lint, and test scripts via the lockfile's package manager, or the checks the repo documents).
 
 #### Prerequisites
 
 - [GitHub CLI](https://cli.github.com/) installed and authenticated (`gh auth login`)
-- [Sourcery AI](https://sourcery.ai) installed on your GitHub repository
-- A Go project with an open pull request that Sourcery has reviewed
+- Sourcery installed on the target repository
+- An open pull request that Sourcery has reviewed
 
-#### Installation
+#### Install
 
-**Per-project installation:**
-
-Copy the command file into your project:
+**One repo:**
 
 ```bash
 mkdir -p .cursor/commands
 cp /path/to/workflows/.cursor/commands/triage-review.md .cursor/commands/
 ```
 
-Or clone this repo and copy the file:
+**Every project on your machine:**
 
-```bash
-git clone https://github.com/{owner}/workflows.git
-cp workflows/.cursor/commands/triage-review.md .cursor/commands/
-```
-
-**Global installation (all projects):**
-
-If Cursor supports global commands (verify in [Cursor documentation](https://docs.cursor.com)), you can install to `~/.cursor/commands/`:
+Cursor also loads user-level commands from `~/.cursor/commands/` (same markdown format). Copy the file there to use `/triage-review` without adding it to each repo:
 
 ```bash
 mkdir -p ~/.cursor/commands
 cp .cursor/commands/triage-review.md ~/.cursor/commands/
 ```
 
-> **Note**: Global command support depends on your Cursor version. Check the official documentation to confirm this feature is available.
+Project commands in `.cursor/commands/` are what you commit and share. User-level commands stay on your machine.
 
-#### Usage
+#### Use
 
-1. Open a pull request in your Go project
-2. Wait for Sourcery AI to post its review
-3. In Cursor, switch to the PR branch
-4. Open Cursor Agent (Cmd+K or Ctrl+K)
-5. Type `/triage-review` and press Enter
-6. Review the grouped recommendations
-7. When prompted, tell Cursor which fixes to apply (e.g., "apply all fix now items" or "apply items 1, 3, and 5")
-8. Cursor will apply the changes and run tests
+1. Open a pull request and wait for Sourcery's review.
+2. Check out that branch in Cursor.
+3. In Agent, run `/triage-review`.
+4. Confirm which items to apply. The agent edits only those, then runs the project's own checks.
 
-You can also include other reviewers: `/triage-review @username`
-
-#### Example Output
+#### Example
 
 ```
-## Sourcery Review Triage for PR #123: Add user authentication
+## Sourcery Review Triage for PR #123: Add session refresh
 
-Found 8 comments from Sourcery AI.
+Found 6 comments from Sourcery AI.
 
-### 🔴 Fix Now (3)
+### Fix now (2)
 
-- `auth/token.go:45` - Unchecked error from jwt.Parse could cause nil dereference
-  Sourcery's suggestion: "Add error handling for Parse result"
-  Recommended action: Add error check and return error to caller
+- `src/auth/session.ts:45` — refresh() ignores a rejected fetch, so a failed refresh looks successful
+  Suggested change: await the response, check response.ok, and throw on failure
 
-- `server/handler.go:89` - Context not canceled, potential goroutine leak
-  Sourcery's suggestion: "Use context with cancel"
-  Recommended action: Create context with cancel and defer cancel()
+- `src/api/client.ts:88` — exported Session type drops expiresAt, which changes the JSON clients already parse
+  Suggested change: keep expiresAt on the exported type and the serialized object
 
-### 🟡 Optional (3)
+### Optional (2)
 
-- `models/user.go:12` - Variable name could be more descriptive
+- `src/auth/session.ts:18` — name tokenValue is clearer than tv
 
-### ⚪ Ignore (2)
+### Ignore (2)
 
-- `main.go:5` - Blank line suggestion (gofmt already handles this)
+- `src/auth/session.ts:3` — import order nit; ESLint already enforces this
+- `src/auth/session.ts:60` — suggestion replaces a typed error with `any`
 ```
 
 ## Contributing
 
-Feel free to submit pull requests with additional commands or improvements to existing ones.
+Pull requests for new commands or improvements are welcome.
 
 ## License
 
